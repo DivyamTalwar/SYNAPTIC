@@ -71,15 +71,18 @@ python benchmarks/attention.py --device cpu --iterations 50
 Report both latency and, on CUDA, peak allocated memory. CI only establishes
 numerical parity; it does not claim a universal speedup.
 
-## Benchmark policy
+## Benchmark metrics
 
-The current CLI metric is a low-level cell/token metric. It must not be presented as exact puzzle accuracy. Future benchmark reports should publish, at minimum:
+The benchmark reports both `cell_accuracy` and `exact_match_rate`. For Sudoku
+it additionally reports `constraint_valid_rate`, requiring every row, column,
+and 3×3 box to contain 1–9 exactly once and requiring original clues to remain
+unchanged. ARC success is exact grid match. Maze currently has exact/cell metrics
+only; path connectivity is not yet claimed.
 
-- exact task success and constraint validity
-- dataset provenance and immutable split/checksum
-- checkpoint and full configuration
-- hardware/software environment
-- raw predictions and at least three seeds
+These metrics make an evaluation interpretable, but do not make it reproducible
+on their own. Published reports must still include dataset provenance and
+checksums, checkpoint/configuration, hardware/software, raw predictions, and at
+least three seeds.
 
 ## Development
 

@@ -16,6 +16,8 @@ import numpy as np
 from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 
+from evaluation import evaluate_batch
+
 
 @dataclass
 class Config:
@@ -424,21 +426,6 @@ class ReasoningDataset(Dataset):
             if not isinstance(record, dict) or "input" not in record or "target" not in record:
                 raise ValueError(f"Invalid dataset record at index {index}: expected input and target keys.")
             
-    def _generate_dummy_data(self, n: int):
-        data = []
-        for _ in range(n):
-            if self.task_type == 'sudoku':
-                input_data = np.random.randint(0, 10, (9, 9))
-                target = np.random.randint(1, 10, (9, 9))
-            elif self.task_type == 'maze':
-                input_data = np.random.randint(0, 4, (30, 30))
-                target = np.random.randint(0, 2, (30, 30))
-            else:
-                input_data = np.random.randint(0, 10, (30, 30))
-                target = np.random.randint(0, 10, (30, 30))
-            data.append({'input': input_data.tolist(), 'target': target.tolist()})
-        return data
-        
     def __len__(self):
         return len(self.data)
     
@@ -658,27 +645,45 @@ class SYNAPTIC:
         print(f"Model loaded from {path}")
         
     def benchmark(self, test_path: str) -> Dict[str, float]:
+        """Evaluate cell accuracy, exact task success, and available constraints."""
         test_dataset = ReasoningDataset(test_path, self.config.task_type, augment=False)
         test_loader = DataLoader(test_dataset, batch_size=1, shuffle=False)
-        
+
         self.model.eval()
-        correct = 0
-        total = 0
-        
+        totals = {
+            "correct_cells": 0,
+            "total_cells": 0,
+            "exact_examples": 0,
+            "examples": 0,
+            "valid_examples": 0,
+        }
+
         with torch.no_grad():
             for batch in tqdm(test_loader, desc="Benchmarking"):
-                input_ids = batch['input_ids'].to(self.device)
-                labels = batch['labels'].to(self.device)
-                
-                outputs = self.model(input_ids)
-                predictions = outputs['logits'].argmax(dim=-1)
-                
-                correct += (predictions == labels).float().sum().item()
-                total += labels.numel()
-                
-        accuracy = correct / total
-        print(f"Benchmark Results: Accuracy = {accuracy:.2%}")
-        return {'accuracy': accuracy, 'correct': correct, 'total': total}
+                input_ids = batch["input_ids"].to(self.device)
+                labels = batch["labels"].to(self.device)
+                predictions = self.model(input_ids)["logits"].argmax(dim=-1)
+                measured = evaluate_batch(
+                    self.config.task_type,
+                    predictions,
+                    labels,
+                    inputs=input_ids,
+                )
+                for key in totals:
+                    totals[key] += measured[key]
+
+        results = {
+            "cell_accuracy": totals["correct_cells"] / max(totals["total_cells"], 1),
+            "exact_match_rate": totals["exact_examples"] / max(totals["examples"], 1),
+            "examples": totals["examples"],
+        }
+        if self.config.task_type == "sudoku":
+            results["constraint_valid_rate"] = (
+                totals["valid_examples"] / max(totals["examples"], 1)
+            )
+
+        print(f"Benchmark Results: {results}")
+        return results
 
 
 def main():

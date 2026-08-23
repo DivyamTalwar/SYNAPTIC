@@ -18,7 +18,7 @@ test = ["pytest>=8.0"]
 synaptic = "synaptic:main"
 
 [tool.setuptools]
-py-modules = ["synaptic"]
+py-modules = ["synaptic", "evaluation"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
