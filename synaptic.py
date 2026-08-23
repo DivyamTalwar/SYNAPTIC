@@ -381,11 +381,18 @@ class ReasoningDataset(Dataset):
         self.task_type = task_type
         self.augment = augment
         
-        if Path(data_path).exists():
-            with open(data_path) as f:
-                self.data = json.load(f)
-        else:
-            self.data = self._generate_dummy_data(100)
+        path = Path(data_path)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Dataset not found: {path}. SYNAPTIC never substitutes random training data."
+            )
+        with path.open(encoding="utf-8") as f:
+            self.data = json.load(f)
+        if not isinstance(self.data, list) or not self.data:
+            raise ValueError("Dataset must be a non-empty JSON list of input/target records.")
+        for index, record in enumerate(self.data):
+            if not isinstance(record, dict) or "input" not in record or "target" not in record:
+                raise ValueError(f"Invalid dataset record at index {index}: expected input and target keys.")
             
     def _generate_dummy_data(self, n: int):
         data = []
@@ -411,7 +418,7 @@ class ReasoningDataset(Dataset):
         target_array = np.array(item['target'])
         
         if self.augment:
-            input_array = self._augment(input_array)
+            input_array, target_array = self._augment(input_array, target_array)
             
         if self.task_type == 'sudoku':
             input_tensor = TaskProcessor.encode_sudoku(input_array)
@@ -425,17 +432,22 @@ class ReasoningDataset(Dataset):
             
         return {'input_ids': input_tensor, 'labels': target_tensor}
     
-    def _augment(self, data: np.ndarray) -> np.ndarray:
+    def _augment(self, data: np.ndarray, target: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Apply the same spatial transform to input and supervision target."""
         if self.task_type == 'sudoku' and np.random.rand() > 0.5:
             perm = np.random.permutation(3)
-            augmented = data.copy()
+            augmented_data = data.copy()
+            augmented_target = target.copy()
             for i in range(3):
-                augmented[i*3:(i+1)*3] = data[perm[i]*3:(perm[i]+1)*3]
-            return augmented
-        elif self.task_type == 'arc':
+                source = slice(perm[i] * 3, (perm[i] + 1) * 3)
+                destination = slice(i * 3, (i + 1) * 3)
+                augmented_data[destination] = data[source]
+                augmented_target[destination] = target[source]
+            return augmented_data, augmented_target
+        if self.task_type == 'arc':
             k = np.random.randint(4)
-            return np.rot90(data, k)
-        return data
+            return np.rot90(data, k).copy(), np.rot90(target, k).copy()
+        return data, target
 
 class SYNAPTIC:
 

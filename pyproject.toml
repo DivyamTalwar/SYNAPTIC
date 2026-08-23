@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "synaptic-reasoning"
+version = "0.1.0"
+description = "Research prototype for hierarchical recurrent reasoning"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = ["torch>=2.0.0", "numpy>=1.24.0", "tqdm>=4.65.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+synaptic = "synaptic:main"
+
+[tool.setuptools]
+py-modules = ["synaptic"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
