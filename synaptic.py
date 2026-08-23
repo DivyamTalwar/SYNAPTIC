@@ -87,42 +87,72 @@ def apply_rotary_pos_emb(q: torch.Tensor, k: torch.Tensor,
 
 
 class MultiHeadAttention(nn.Module):
+    """Multi-head attention with an SDPA default and an auditable reference path."""
+
     def __init__(self, config: Config):
         super().__init__()
         self.num_heads = config.num_heads
         self.hidden_dim = config.hidden_dim
         self.head_dim = config.hidden_dim // config.num_heads
-        
+
+        if config.hidden_dim % config.num_heads:
+            raise ValueError("hidden_dim must be divisible by num_heads")
+
         self.q_proj = nn.Linear(config.hidden_dim, config.hidden_dim, bias=False)
         self.k_proj = nn.Linear(config.hidden_dim, config.hidden_dim, bias=False)
         self.v_proj = nn.Linear(config.hidden_dim, config.hidden_dim, bias=False)
         self.out_proj = nn.Linear(config.hidden_dim, config.hidden_dim, bias=False)
-        
+
         self.rope = RotaryPositionalEncoding(self.head_dim, config.max_seq_length)
         self.dropout = nn.Dropout(config.dropout)
-        
-    def forward(self, x: torch.Tensor, mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+        self.attention_backend = os.getenv("SYNAPTIC_ATTENTION_BACKEND", "sdpa").lower()
+        if self.attention_backend not in {"sdpa", "manual"}:
+            raise ValueError("SYNAPTIC_ATTENTION_BACKEND must be 'sdpa' or 'manual'")
+
+    def _manual_attention(
+        self,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        mask: Optional[torch.Tensor],
+    ) -> torch.Tensor:
+        scale = 1.0 / math.sqrt(self.head_dim)
+        weights = torch.matmul(q, k.transpose(-2, -1)) * scale
+        if mask is not None:
+            weights = weights.masked_fill(~mask.to(dtype=torch.bool), torch.finfo(weights.dtype).min)
+        weights = self.dropout(F.softmax(weights, dim=-1))
+        return torch.matmul(weights, v)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        mask: Optional[torch.Tensor] = None,
+        backend: Optional[str] = None,
+    ) -> torch.Tensor:
         batch_size, seq_len, _ = x.shape
-        
+
         q = self.q_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
         k = self.k_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
         v = self.v_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-        
+
         cos, sin = self.rope(seq_len)
         q, k = apply_rotary_pos_emb(q, k, cos, sin)
-        
-        scale = 1.0 / math.sqrt(self.head_dim)
-        attn_weights = torch.matmul(q, k.transpose(-2, -1)) * scale
-        
-        if mask is not None:
-            attn_weights = attn_weights.masked_fill(mask == 0, -1e9)
-            
-        attn_weights = F.softmax(attn_weights, dim=-1)
-        attn_weights = self.dropout(attn_weights)
-        
-        attn_output = torch.matmul(attn_weights, v)
+
+        selected = backend or self.attention_backend
+        if selected == "manual":
+            attn_output = self._manual_attention(q, k, v, mask)
+        elif selected == "sdpa":
+            attn_output = F.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                attn_mask=mask.to(dtype=torch.bool) if mask is not None else None,
+                dropout_p=self.dropout.p if self.training else 0.0,
+            )
+        else:
+            raise ValueError(f"Unknown attention backend: {selected}")
+
         attn_output = attn_output.transpose(1, 2).contiguous().view(batch_size, seq_len, self.hidden_dim)
-        
         return self.out_proj(attn_output)
 
 

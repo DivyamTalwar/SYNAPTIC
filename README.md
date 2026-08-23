@@ -54,6 +54,23 @@ python synaptic.py analyze --model checkpoint.pt --problem puzzle.npy --task sud
 python synaptic.py benchmark --model checkpoint.pt --data data/test.json --task sudoku
 ```
 
+## Attention backend
+
+Attention uses PyTorch scaled dot-product attention (SDPA) by default, allowing the
+runtime to choose an efficient kernel without introducing a custom unverified
+kernel. Set `SYNAPTIC_ATTENTION_BACKEND=manual` to select the explicit reference
+implementation. The reference path is maintained for numerical parity tests, not
+as a performance promise.
+
+Run the local, hardware-specific comparison with:
+
+```bash
+python benchmarks/attention.py --device cpu --iterations 50
+```
+
+Report both latency and, on CUDA, peak allocated memory. CI only establishes
+numerical parity; it does not claim a universal speedup.
+
 ## Benchmark policy
 
 The current CLI metric is a low-level cell/token metric. It must not be presented as exact puzzle accuracy. Future benchmark reports should publish, at minimum:
